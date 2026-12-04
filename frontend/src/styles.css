@@ -85,9 +85,12 @@ h1, h2, h3, p { margin-top: 0; }
 .page-heading h1 { margin: 0; font-family: Manrope, sans-serif; font-size: 24px; line-height: 1.2; letter-spacing: -.7px; font-weight: 700; color: #edf2f8; }
 .page-heading p { margin: 7px 0 0; color: #8492a5; font-size: 11px; }
 .source-tag { display: inline-flex; align-items: center; gap: 6px; border-radius: 4px; background: #13251f; color: #73daba; padding: 5px 7px; letter-spacing: .9px; font-size: 8px; font-weight: 700; white-space: nowrap; }
+.source-tags { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .source-tag > span { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .source-tag.demo { color: #e8b873; background: #2a2117; }
 .source-tag.live { color: #72dcbe; background: #13251f; }
+.source-tag.fixture { color: #e8b873; background: #2a2117; }
+.source-tag.simulated { color: #c49bff; background: #251d35; }
 .source-tag.unknown { color: #9aa8b8; background: #202a37; }
 .error-banner { display: flex; align-items: center; gap: 10px; border: 1px solid #5b3235; color: #ffb0a7; background: #291a1e; padding: 10px 12px; border-radius: 7px; margin-bottom: 17px; font-size: 11px; }
 .error-banner span { flex: 1; }

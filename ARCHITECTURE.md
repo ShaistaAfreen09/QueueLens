@@ -11,7 +11,7 @@ flowchart LR
   Adapter -->|read-only PBS client commands| Server[PBS Server / pbs_comm]
   Server --> Scheduler[Scheduler]
   Server --> Mom[Execution MoM daemons]
-  API -->|explicit DEMO source only| Simulator[Demonstration data simulator]
+  API -->|DEMO_FIXTURE + DEMO_SIMULATED| Simulator[Demonstration data simulator]
 ```
 
 ## OpenPBS components
@@ -43,9 +43,9 @@ sequenceDiagram
 
 ## Data flow and source isolation
 
-`QUEUELENS_MODE` selects `DEMO` or `LIVE_OPENPBS`. Stored records include a source discriminator and read APIs filter on the configured source; synthetic and live records can coexist in the database without being combined. Snapshots are append-only historical observations. Live rows are replaced on a successful collection while their snapshots preserve prior observations.
+`QUEUELENS_MODE` selects `DEMO` or `LIVE_OPENPBS`. Stored records carry one of three provenance labels: `LIVE_OPENPBS`, `DEMO_FIXTURE`, or `DEMO_SIMULATED`. Live mode queries only live records; DEMO mode queries the two labelled synthetic sources, and rows and aggregate responses expose their provenance. The two demo labels are never rewritten as live data. Snapshots are append-only historical observations. Live rows are replaced on a successful collection while their snapshots preserve prior observations. Startup updates older SQLite schemas with the added nullable/resource fields and reclassifies the prior `DEMO` label as `DEMO_FIXTURE`.
 
-The backend creates SQLite tables at startup. DEMO mode seeds deterministic, clearly synthetic jobs/nodes/queues/reservations, log examples, and snapshots. Each demo refresh advances one queued record and records another snapshot. It never silently switches to demo when a live collection fails.
+The backend creates SQLite tables at startup. DEMO mode parses deterministic PBS-shaped synthetic command-output fixtures in `backend/tests/fixtures/openpbs/` for jobs, nodes, queues, server attributes, reservations, and log examples. Those fixtures follow documented PBS conventions but were not captured from a cluster. Each demo refresh advances at most one eligible queued job, updates the affected resource inventory, records simulator provenance, and adds a snapshot. It never silently switches to demo when a live collection fails.
 
 ## Diagnostics and analytics
 

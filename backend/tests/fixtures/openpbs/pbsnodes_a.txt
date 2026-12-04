@@ -1,0 +1,55 @@
+compute01
+     Mom = compute01
+     ntype = PBS
+     state = job-busy
+     resources_available.ncpus = 64
+     resources_available.mem = 256gb
+     resources_assigned.ncpus = 32
+     resources_assigned.mem = 64gb
+
+compute02
+     Mom = compute02
+     ntype = PBS
+     state = job-busy
+     resources_available.ncpus = 32
+     resources_available.mem = 128gb
+     resources_assigned.ncpus = 16
+     resources_assigned.mem = 32gb
+
+compute03
+     Mom = compute03
+     ntype = PBS
+     state = job-busy
+     resources_available.ncpus = 32
+     resources_available.mem = 256gb
+     resources_assigned.ncpus = 8
+     resources_assigned.mem = 16gb
+
+compute04
+     Mom = compute04
+     ntype = PBS
+     state = job-busy
+     resources_available.ncpus = 64
+     resources_available.mem = 512gb
+     resources_assigned.ncpus = 16
+     resources_assigned.mem = 400gb
+
+gpu01
+     Mom = gpu01
+     ntype = PBS
+     state = job-busy
+     resources_available.ncpus = 32
+     resources_available.mem = 256gb
+     resources_available.ngpus = 4
+     resources_assigned.ncpus = 16
+     resources_assigned.mem = 128gb
+     resources_assigned.ngpus = 4
+
+compute05
+     Mom = compute05
+     ntype = PBS
+     state = down
+     resources_available.ncpus = 16
+     resources_available.mem = 64gb
+     resources_assigned.ncpus = 0
+     resources_assigned.mem = 0kb

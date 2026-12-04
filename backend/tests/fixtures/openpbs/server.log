@@ -1,0 +1,3 @@
+12/02/2026 06:00:00;S;740001.pbs-demo;queue=workq exec_host=compute01/0*32
+12/02/2026 07:14:00;S;740013.pbs-demo;queue=workq exec_host=compute02/0*8
+12/02/2026 07:39:00;E;740013.pbs-demo;Exit_status=137 resources_used.mem=15gb

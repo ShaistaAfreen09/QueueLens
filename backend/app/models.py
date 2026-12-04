@@ -20,8 +20,10 @@ class Job(Base):
     owner: Mapped[str] = mapped_column(String, default="")
     queue: Mapped[str] = mapped_column(String, default="")
     state: Mapped[str] = mapped_column(String, index=True)
+    priority: Mapped[int | None] = mapped_column(Integer, nullable=True)
     requested_resources: Mapped[dict] = mapped_column(JSON, default=dict)
     allocated_resources: Mapped[dict] = mapped_column(JSON, default=dict)
+    actual_resources: Mapped[dict] = mapped_column(JSON, default=dict)
     submit_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     start_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     end_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -38,10 +40,12 @@ class Node(Base):
     hostname: Mapped[str] = mapped_column(String, primary_key=True)
     source: Mapped[str] = mapped_column(String, primary_key=True)
     state: Mapped[str] = mapped_column(String, index=True)
-    total_cpus: Mapped[int] = mapped_column(Integer, default=0)
-    available_cpus: Mapped[int] = mapped_column(Integer, default=0)
-    memory_capacity_mb: Mapped[float] = mapped_column(Float, default=0)
-    available_memory_mb: Mapped[float] = mapped_column(Float, default=0)
+    total_cpus: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    available_cpus: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_gpus: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    available_gpus: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    memory_capacity_mb: Mapped[float | None] = mapped_column(Float, nullable=True)
+    available_memory_mb: Mapped[float | None] = mapped_column(Float, nullable=True)
     assigned_resources: Mapped[dict] = mapped_column(JSON, default=dict)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -81,8 +85,8 @@ class ClusterSnapshot(Base):
     cluster_id: Mapped[str] = mapped_column(String)
     job_count: Mapped[int] = mapped_column(Integer)
     node_count: Mapped[int] = mapped_column(Integer)
-    cpu_utilization: Mapped[float] = mapped_column(Float)
-    memory_utilization: Mapped[float] = mapped_column(Float)
+    cpu_utilization: Mapped[float | None] = mapped_column(Float, nullable=True)
+    memory_utilization: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class Alert(Base):

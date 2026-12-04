@@ -42,6 +42,11 @@ def parse_log_line(line: str, file_name: str, source: str = "LIVE_OPENPBS", line
         text,
         re.I,
     )
+    if not job:
+        job = re.search(
+r"(?<![\w])(\d+(?:\[[^\]]*\])?\.[A-Za-z0-9_.-]+)(?![\w])",
+            text,
+        )
     return {
         "file_name": Path(file_name).name,
         "timestamp": timestamp,

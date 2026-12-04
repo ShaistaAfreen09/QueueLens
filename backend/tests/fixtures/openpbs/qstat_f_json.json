@@ -1,0 +1,158 @@
+{
+  "timestamp": 1796205900,
+  "pbs_version": "synthetic-openpbs-fixture",
+  "pbs_server": "pbs-demo.invalid",
+  "Jobs": {
+    "740001.pbs-demo": {
+      "Job_Name": "lammps-mpi-production",
+      "Job_Owner": "maya@submit01",
+      "queue": "workq",
+      "job_state": "R",
+      "Priority": "80",
+      "qtime": "2026-12-02T05:42:00Z",
+      "stime": "2026-12-02T06:00:00Z",
+      "Resource_List": {"select": "1:ncpus=32:mem=64gb", "ncpus": "32", "mem": "64gb", "walltime": "12:00:00"},
+      "exec_host": "compute01/0*32",
+      "exec_vnode": "(compute01:ncpus=32:mem=64gb)",
+      "resources_used": {"cput": "04:21:12", "mem": "48gb", "vmem": "52gb", "walltime": "04:32:18"}
+    },
+    "740002.pbs-demo": {
+      "Job_Name": "wrf-coupled-run",
+      "Job_Owner": "liam@submit02",
+      "queue": "workq",
+      "job_state": "R",
+      "Priority": "55",
+      "qtime": "2026-12-02T06:10:00Z",
+      "stime": "2026-12-02T06:28:00Z",
+      "Resource_List": {"select": "1:ncpus=16:mem=32gb", "ncpus": "16", "mem": "32gb", "walltime": "08:00:00"},
+      "exec_host": "compute02/0*16",
+      "exec_vnode": "(compute02:ncpus=16:mem=32gb)",
+      "resources_used": {"cput": "02:08:45", "mem": "18gb", "vmem": "21gb", "walltime": "02:37:05"}
+    },
+    "740003.pbs-demo": {
+      "Job_Name": "openfoam-case-271",
+      "Job_Owner": "nora@submit01",
+      "queue": "short",
+      "job_state": "R",
+      "Priority": "40",
+      "qtime": "2026-12-02T07:02:00Z",
+      "stime": "2026-12-02T07:06:00Z",
+      "Resource_List": {"select": "1:ncpus=8:mem=16gb", "ncpus": "8", "mem": "16gb", "walltime": "02:00:00"},
+      "exec_host": "compute03/0*8",
+      "exec_vnode": "(compute03:ncpus=8:mem=16gb)",
+      "resources_used": {"cput": "00:41:08", "mem": "7gb", "vmem": "9gb", "walltime": "01:11:44"}
+    },
+    "740004.pbs-demo": {
+      "Job_Name": "climate-ensemble-memory",
+      "Job_Owner": "maya@submit01",
+      "queue": "workq",
+      "job_state": "R",
+      "Priority": "65",
+      "qtime": "2026-12-02T04:51:00Z",
+      "stime": "2026-12-02T05:05:00Z",
+      "Resource_List": {"select": "1:ncpus=16:mem=400gb", "ncpus": "16", "mem": "400gb", "walltime": "24:00:00"},
+      "exec_host": "compute04/0*16",
+      "exec_vnode": "(compute04:ncpus=16:mem=400gb)",
+      "resources_used": {"cput": "03:52:30", "mem": "326gb", "vmem": "358gb", "walltime": "05:27:16"}
+    },
+    "740005.pbs-demo": {
+      "Job_Name": "pytorch-weather-train",
+      "Job_Owner": "liam@submit02",
+      "queue": "gpu",
+      "job_state": "R",
+      "Priority": "100",
+      "qtime": "2026-12-02T05:32:00Z",
+      "stime": "2026-12-02T05:48:00Z",
+      "Resource_List": {"select": "1:ncpus=16:mem=128gb:ngpus=4", "ncpus": "16", "mem": "128gb", "ngpus": "4", "walltime": "10:00:00"},
+      "exec_host": "gpu01/0*16",
+      "exec_vnode": "(gpu01:ncpus=16:mem=128gb:ngpus=4)",
+      "resources_used": {"cput": "02:16:10", "mem": "118gb", "vmem": "133gb", "walltime": "04:06:20"}
+    },
+    "740006.pbs-demo": {
+      "Job_Name": "gpu-inference-benchmark",
+      "Job_Owner": "nora@submit01",
+      "queue": "gpu",
+      "job_state": "Q",
+      "Priority": "95",
+      "qtime": "2026-12-02T08:18:00Z",
+      "Resource_List": {"select": "1:ncpus=8:mem=64gb:ngpus=2", "ncpus": "8", "mem": "64gb", "ngpus": "2", "walltime": "04:00:00"}
+    },
+    "740007.pbs-demo": {
+      "Job_Name": "gromacs-long-mpi",
+      "Job_Owner": "maya@submit01",
+      "queue": "workq",
+      "job_state": "Q",
+      "Priority": "10",
+      "qtime": "2026-12-01T04:30:00Z",
+      "Resource_List": {"select": "1:ncpus=32:mem=96gb", "ncpus": "32", "mem": "96gb", "walltime": "72:00:00"}
+    },
+    "740008.pbs-demo": {
+      "Job_Name": "held-qc-pipeline",
+      "Job_Owner": "liam@submit02",
+      "queue": "workq",
+      "job_state": "H",
+      "Priority": "35",
+      "qtime": "2026-12-02T08:45:00Z",
+      "Hold_Types": "u",
+      "comment": "User hold",
+      "Resource_List": {"select": "1:ncpus=8:mem=16gb", "ncpus": "8", "mem": "16gb", "walltime": "04:00:00"}
+    },
+    "740009.pbs-demo": {
+      "Job_Name": "oversized-memory-mpi",
+      "Job_Owner": "nora@submit01",
+      "queue": "workq",
+      "job_state": "Q",
+      "Priority": "1",
+      "qtime": "2026-12-02T06:15:00Z",
+      "Resource_List": {"select": "4:ncpus=64:mem=512gb", "ncpus": "256", "mem": "2tb", "walltime": "48:00:00"}
+    },
+    "740010.pbs-demo": {
+      "Job_Name": "namd-protein-folding",
+      "Job_Owner": "liam@submit02",
+      "queue": "workq",
+      "job_state": "Q",
+      "Priority": "60",
+      "qtime": "2026-12-02T08:04:00Z",
+      "Resource_List": {"select": "1:ncpus=16:mem=64gb", "ncpus": "16", "mem": "64gb", "walltime": "08:00:00"}
+    },
+    "740011.pbs-demo": {
+      "Job_Name": "mesh-postprocess",
+      "Job_Owner": "nora@submit01",
+      "queue": "short",
+      "job_state": "Q",
+      "Priority": "75",
+      "qtime": "2026-12-02T09:05:00Z",
+      "Resource_List": {"select": "1:ncpus=4:mem=8gb", "ncpus": "4", "mem": "8gb", "walltime": "01:00:00"}
+    },
+    "740012.pbs-demo": {
+      "Job_Name": "hpl-validation",
+      "Job_Owner": "maya@submit01",
+      "queue": "workq",
+      "job_state": "F",
+      "Priority": "50",
+      "qtime": "2026-12-02T05:00:00Z",
+      "stime": "2026-12-02T05:10:00Z",
+      "obittime": "2026-12-02T06:03:00Z",
+      "Exit_status": "0",
+      "Resource_List": {"select": "1:ncpus=8:mem=16gb", "ncpus": "8", "mem": "16gb", "walltime": "01:00:00"},
+      "exec_host": "compute03/0*8",
+      "exec_vnode": "(compute03:ncpus=8:mem=16gb)",
+      "resources_used": {"cput": "00:48:55", "mem": "6gb", "walltime": "00:53:00"}
+    },
+    "740013.pbs-demo": {
+      "Job_Name": "mpi-checkpoint-restart",
+      "Job_Owner": "liam@submit02",
+      "queue": "workq",
+      "job_state": "F",
+      "Priority": "20",
+      "qtime": "2026-12-02T07:10:00Z",
+      "stime": "2026-12-02T07:14:00Z",
+      "obittime": "2026-12-02T07:39:00Z",
+      "Exit_status": "137",
+      "Resource_List": {"select": "1:ncpus=8:mem=16gb", "ncpus": "8", "mem": "16gb", "walltime": "02:00:00"},
+      "exec_host": "compute02/0*8",
+      "exec_vnode": "(compute02:ncpus=8:mem=16gb)",
+      "resources_used": {"cput": "00:12:31", "mem": "15gb", "walltime": "00:25:00"}
+    }
+  }
+}

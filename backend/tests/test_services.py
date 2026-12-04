@@ -8,8 +8,10 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base
 from app.models import Job, Node, Queue
+from app.pbs.parsers import parse_memory_mb
 from app.services.analytics import overview, wait_times
 from app.services.collector import collect_live
+from app.services.demo import advance_demo, seed_demo
 from app.services.diagnostics import build_diagnostics
 from app.services.logs import parse_log_line
 
@@ -86,6 +88,40 @@ def test_analytics_and_diagnostics_use_stored_evidence():
     assert all(item["evidence"] and item["suggested_investigation"] for item in items)
 
 
+def test_demo_fixture_provenance_and_simulator_resource_reconciliation():
+    engine = make_db()
+    with Session(engine) as db:
+        seed_demo(db)
+        fixture_jobs = list(db.scalars(select(Job).where(Job.source == "DEMO_FIXTURE")))
+        assert len(fixture_jobs) >= 12
+
+        result = advance_demo(db)
+        assert result["source"] == "DEMO_SIMULATED"
+        assert result["lifecycle_advanced"]
+
+        jobs = list(db.scalars(select(Job).where(Job.source.in_(("DEMO_FIXTURE", "DEMO_SIMULATED")))))
+        nodes = list(db.scalars(select(Node).where(Node.source.in_(("DEMO_FIXTURE", "DEMO_SIMULATED")))))
+        assert {job.source for job in jobs} == {"DEMO_FIXTURE", "DEMO_SIMULATED"}
+
+        for node in nodes:
+            allocated_jobs = [
+                job for job in jobs
+                if (node.source == "DEMO_SIMULATED" or job.source == node.source)
+                and job.state == "running" and job.execution_host == node.hostname
+            ]
+            allocated_cpus = sum(int(job.allocated_resources.get("ncpus", 0)) for job in allocated_jobs)
+            allocated_memory = sum(float(job.allocated_resources.get("mem_mb", 0)) for job in allocated_jobs)
+            allocated_gpus = sum(int(job.allocated_resources.get("ngpus", 0)) for job in allocated_jobs)
+            assert allocated_cpus <= (node.total_cpus or 0)
+            assert allocated_memory <= (node.memory_capacity_mb or 0)
+            assert allocated_gpus <= (node.total_gpus or 0)
+            assert int(node.assigned_resources.get("ncpus", 0)) == allocated_cpus
+            assert parse_memory_mb(node.assigned_resources.get("mem")) == allocated_memory
+            assert int(node.assigned_resources.get("ngpus", 0)) == allocated_gpus
+            expected_available_cpus = None if node.state == "down" else max((node.total_cpus or 0) - allocated_cpus, 0)
+            assert node.available_cpus == expected_available_cpus
+
+
 def test_log_parser_classifies_events_and_extracts_job_id():
     parsed = parse_log_line(
         "2025-04-12T10:11:12Z pbs_mom: Job 123.server failed with exit status 1",
@@ -97,3 +133,17 @@ def test_log_parser_classifies_events_and_extracts_job_id():
     assert parsed["job_id"] == "123.server"
     assert parsed["timestamp"].year == 2025
     assert len(parsed["fingerprint"]) == 64
+
+
+def test_log_parser_extracts_accounting_and_array_job_ids():
+    accounting = parse_log_line(
+        "12/02/2026 07:39:00;E;740013.pbs-demo;Exit_status=137",
+        "/authorized/copy/accounting.log",
+    )
+    array = parse_log_line(
+        "2025-04-12T10:11:12Z pbs_server: 123[].server started",
+        "/authorized/copy/server.log",
+    )
+
+    assert accounting["job_id"] == "740013.pbs-demo"
+    assert array["job_id"] == "123[].server"

@@ -1,6 +1,6 @@
 # REST API
 
-Base URL: `http://localhost:8000`. Interactive OpenAPI is available at `/docs`. All endpoints return the active source label (`DEMO` or `LIVE_OPENPBS`) directly or in the response envelope. Inactive-source records are not included.
+Base URL: `http://localhost:8000`. Interactive OpenAPI is available at `/docs`. Responses expose source provenance using `LIVE_OPENPBS`, `DEMO_FIXTURE`, or `DEMO_SIMULATED`. In live mode only live records are returned; DEMO mode reads synthetic fixture and simulator records, with a source label on every stored record.
 
 ## Endpoints
 
@@ -32,15 +32,15 @@ List endpoints return:
   "total": 0,
   "page": 1,
   "page_size": 20,
-  "source": "DEMO"
+  "sources": ["DEMO_FIXTURE"]
 }
 ```
 
-`page` starts at 1; `page_size` is bounded (up to 100 for jobs/logs and 200 for smaller inventories). Invalid pagination receives HTTP 422. Job search matches job ID, name, or owner. Job waiting-time analytics include a per-queued-job baseline using that queue's observed mean, falling back to the cluster observed mean; it is descriptive, not a scheduler forecast. The API returns HTTP 404 for a job absent from the active source.
+`sources` lists the source values represented in the returned page; each `items[]` row also includes its own `source`. Analytics and diagnostic responses include a `sources` list describing the records used. `page` starts at 1; `page_size` is bounded (up to 100 for jobs/logs and 200 for smaller inventories). Invalid pagination receives HTTP 422. Job search matches job ID, name, or owner. Job resources are separated into `requested_resources` (PBS `Resource_List`), `allocated_resources` (reported execution-vnode allocation when available), and `actual_resources` (PBS `resources_used`). Job waiting-time analytics include a per-queued-job baseline using that queue's observed mean, falling back to the cluster observed mean; it is descriptive, not a scheduler forecast. The API returns HTTP 404 for a job absent from the active source.
 
 ## Health and collection
 
-DEMO mode returns `status: demo`. Live statuses are `unavailable` (required PBS binaries missing), `not_verified` (binaries exist but no successful collection yet), and `connected` (collection verified). Failed collection returns HTTP 503 with a diagnostic detail and does not claim success. Optional reservation/configuration/log issues are warnings when collection can continue.
+DEMO mode returns `status: demo`; seeded command-shaped synthetic records are `DEMO_FIXTURE`, and records advanced by the simulator are `DEMO_SIMULATED`. Fixtures are documented as constructed examples, not captured cluster output. Live statuses are `unavailable` (required PBS binaries missing), `not_verified` (binaries exist but no successful collection yet), and `connected` (collection verified). Failed collection returns HTTP 503 with a diagnostic detail and does not claim success. Optional reservation/configuration/log issues are warnings when collection can continue.
 
 Example:
 

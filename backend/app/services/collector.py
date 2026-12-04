@@ -8,6 +8,8 @@ from app.pbs.parsers import (
     parse_jobs_json, parse_jobs_text, parse_nodes_text, parse_qmgr_queues,
     parse_queues_table, parse_reservations, parse_server_text,
 )
+from app.pbs.parsers import parse_memory_mb
+from app.sources import LIVE_OPENPBS
 
 
 def collect_live(db: Session, runner: PBSCommandRunner | None = None) -> dict:
@@ -64,32 +66,45 @@ def collect_live(db: Session, runner: PBSCommandRunner | None = None) -> dict:
         queues.append(queue)
 
     for model in (Job, Node, Queue, Reservation):
-        db.execute(delete(model).where(model.source == "LIVE_OPENPBS"))
+        db.execute(delete(model).where(model.source == LIVE_OPENPBS))
     for row in jobs:
-        db.add(Job(source="LIVE_OPENPBS", **row))
+        db.add(Job(source=LIVE_OPENPBS, **row))
     for row in nodes:
-        db.add(Node(source="LIVE_OPENPBS", **row))
+        db.add(Node(source=LIVE_OPENPBS, **row))
     for row in queues:
-        db.add(Queue(source="LIVE_OPENPBS", **row))
+        db.add(Queue(source=LIVE_OPENPBS, **row))
     for row in reservations:
-        db.add(Reservation(source="LIVE_OPENPBS", **row))
+        db.add(Reservation(source=LIVE_OPENPBS, **row))
     db.flush()
 
-    cpu_total = sum(node["total_cpus"] for node in nodes)
-    cpu_available = sum(node["available_cpus"] for node in nodes)
-    memory_total = sum(node["memory_capacity_mb"] for node in nodes)
-    memory_available = sum(node["available_memory_mb"] for node in nodes)
+    active_nodes = [
+        node for node in nodes
+        if not any(flag in node["state"].lower() for flag in ("offline", "down", "unknown", "maintenance"))
+    ]
+    cpu_total = sum(node["total_cpus"] or 0 for node in active_nodes)
+    cpu_available = sum(node["available_cpus"] or 0 for node in active_nodes)
+    cpu_allocated = sum(
+        _int_or_none(node["assigned_resources"].get("ncpus")) or
+        max((node["total_cpus"] or 0) - (node["available_cpus"] or 0), 0)
+        for node in active_nodes
+    )
+    memory_total = sum(node["memory_capacity_mb"] or 0 for node in active_nodes)
+    memory_available = sum(node["available_memory_mb"] or 0 for node in active_nodes)
+    memory_allocated = sum(
+        parse_memory_mb(node["assigned_resources"].get("mem"))
+        for node in active_nodes if "mem" in node["assigned_resources"]
+    )
     snapshot = ClusterSnapshot(
-        source="LIVE_OPENPBS",
+        source=LIVE_OPENPBS,
         cluster_id=server.get("server_name") or settings.cluster_id or "unreported",
         job_count=len(jobs),
         node_count=len(nodes),
-        cpu_utilization=(100 * (cpu_total - cpu_available) / cpu_total) if cpu_total else 0,
-        memory_utilization=(100 * (memory_total - memory_available) / memory_total) if memory_total else 0,
+        cpu_utilization=(100 * cpu_allocated / (cpu_allocated + cpu_available)) if cpu_allocated + cpu_available else None,
+        memory_utilization=(100 * memory_allocated / (memory_allocated + memory_available)) if memory_allocated + memory_available else None,
     )
     db.add(snapshot)
     db.commit()
-    return {"source": "LIVE_OPENPBS", "jobs": len(jobs), "nodes": len(nodes), "queues": len(queues), "warnings": warnings}
+    return {"source": LIVE_OPENPBS, "jobs": len(jobs), "nodes": len(nodes), "queues": len(queues), "warnings": warnings}
 
 
 def _int_or_none(value) -> int | None:

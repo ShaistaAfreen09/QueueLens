@@ -2,6 +2,8 @@
 
 QueueLens supports two explicit modes. Set `QUEUELENS_MODE=DEMO` (default) for labelled synthetic data, or `QUEUELENS_MODE=LIVE_OPENPBS` for real collection. Live mode never substitutes demo records: absent clients, command failures, and unreachable servers are exposed as connection errors.
 
+DEMO records use the separate `DEMO_FIXTURE` and `DEMO_SIMULATED` labels. The deterministic files under `backend/tests/fixtures/openpbs/` are synthetic examples shaped to documented PBS command conventions, not output captured from a real cluster. Live records are labelled `LIVE_OPENPBS`; the UI and API retain these per-record distinctions.
+
 ## Connection setup
 
 Install the OpenPBS client package appropriate for the cluster and ensure the service account can reach the configured PBS server using the site's normal PBS client configuration (commonly `PBS_CONF_FILE` and the site-managed server configuration). QueueLens does not accept or store PBS passwords. Do not copy production credentials into frontend settings.

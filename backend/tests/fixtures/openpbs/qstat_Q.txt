@@ -1,0 +1,5 @@
+Queue              Max   Tot   Ena   Str
+------------------ ----- ----- ----- -----
+workq               --     9   yes   yes
+short               --     2   yes   yes
+gpu                 --     2   yes   yes

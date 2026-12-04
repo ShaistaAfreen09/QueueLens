@@ -1,0 +1,2 @@
+12/02/2026 09:12:04;warning;job=740006.pbs-demo;requested ngpus=2;gpu01 reports no unassigned GPUs
+12/02/2026 09:13:18;warning;job=740009.pbs-demo;requested ncpus=256 exceeds reported cluster capacity

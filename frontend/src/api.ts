@@ -5,7 +5,7 @@ export type Page<T> = {
   total: number
   page: number
   page_size: number
-  source: string
+  sources: string[]
 }
 
 export type Job = {
@@ -14,8 +14,10 @@ export type Job = {
   owner: string
   queue: string
   state: string
+  priority?: number | null
   requested_resources: Record<string, unknown>
   allocated_resources: Record<string, unknown>
+  actual_resources: Record<string, unknown>
   submit_time?: string | null
   start_time?: string | null
   end_time?: string | null
@@ -29,11 +31,14 @@ export type Job = {
 export type Node = {
   hostname: string
   state: string
-  total_cpus: number
-  available_cpus: number
-  memory_capacity_mb: number
-  available_memory_mb: number
+  total_cpus: number | null
+  available_cpus: number | null
+  total_gpus?: number | null
+  available_gpus?: number | null
+  memory_capacity_mb: number | null
+  available_memory_mb: number | null
   assigned_resources: Record<string, unknown>
+  source: string
 }
 
 export type Queue = {
@@ -45,6 +50,7 @@ export type Queue = {
   queued_jobs: number
   max_running?: number | null
   configured_resources: Record<string, unknown>
+  source: string
 }
 
 export type Diagnostic = {
@@ -56,6 +62,7 @@ export type Diagnostic = {
   evidence: string
   possible_explanation: string
   suggested_investigation: string
+  source: string
 }
 
 export type LogEntry = {
@@ -64,6 +71,7 @@ export type LogEntry = {
   severity: string
   event: string
   job_id?: string | null
+  source: string
 }
 
 export async function get<T>(path: string): Promise<T> {

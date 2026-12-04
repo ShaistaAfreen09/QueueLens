@@ -9,6 +9,11 @@ def parse_datetime(value: Any) -> datetime | None:
         return None
     if isinstance(value, datetime):
         return value
+    if isinstance(value, (int, float)):
+        try:
+            return datetime.fromtimestamp(float(value), tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
     text = str(value).strip()
     for candidate in (text, text.replace(" ", "T", 1)):
         try:
@@ -67,40 +72,88 @@ def _parse_qstat_stanzas(text: str, marker: str) -> list[tuple[str, dict[str, st
 
 def _job_record(job_id: str, attrs: dict[str, Any]) -> dict[str, Any]:
     requested = dict(attrs.get("Resource_List", {})) if isinstance(attrs.get("Resource_List", {}), dict) else {}
-    allocated = dict(attrs.get("resources_used", {})) if isinstance(attrs.get("resources_used", {}), dict) else {}
+    actual = dict(attrs.get("resources_used", {})) if isinstance(attrs.get("resources_used", {}), dict) else {}
     for key, value in attrs.items():
         if key.startswith("Resource_List."):
             requested[key[len("Resource_List."):]] = value
         elif key.startswith("resources_used."):
-            allocated[key[len("resources_used."):]] = value
+            actual[key[len("resources_used."):]] = value
     if isinstance(requested, str):
         requested = {"raw": requested}
-    if isinstance(allocated, str):
-        allocated = {"raw": allocated}
-    state_map = {"Q": "queued", "R": "running", "H": "held", "E": "exiting", "F": "completed", "C": "completed", "X": "failed"}
+    if isinstance(actual, str):
+        actual = {"raw": actual}
+    state_map = {
+        "Q": "queued",
+        "R": "running",
+        "H": "held",
+        "E": "exiting",
+        "F": "completed",
+        "C": "completed",
+        "X": "failed",
+        "B": "array",
+        "M": "moved",
+        "S": "suspended",
+        "T": "transiting",
+        "W": "waiting",
+    }
     state_code = str(attrs.get("job_state", "")).upper()
+    exit_status = _int_or_none(attrs.get("Exit_status"))
+    state = state_map.get(state_code, state_code.lower() or "unknown")
+    if state_code in {"F", "C"} and exit_status not in {None, 0}:
+        state = "failed"
     submit = parse_datetime(attrs.get("qtime") or attrs.get("ctime") or attrs.get("stime"))
     start = parse_datetime(attrs.get("stime"))
     end = parse_datetime(attrs.get("obittime") or attrs.get("mtime")) if state_code in {"F", "C", "X"} else None
     execution = max((end - start).total_seconds(), 0) if end and start else None
     waiting = max((start - submit).total_seconds(), 0) if start and submit else None
     exec_host = attrs.get("exec_host")
+    vnode_allocations = _parse_exec_vnode(attrs.get("exec_vnode", ""))
     return {
         "job_id": job_id,
         "job_name": attrs.get("Job_Name", attrs.get("job_name", job_id)),
         "owner": str(attrs.get("Job_Owner", attrs.get("job_owner", ""))).split("@", 1)[0],
         "queue": attrs.get("queue", ""),
-        "state": state_map.get(state_code, state_code.lower() or "unknown"),
+        "state": state,
+        "priority": _int_or_none(attrs.get("Priority")),
         "requested_resources": requested,
-        "allocated_resources": allocated,
+        "allocated_resources": vnode_allocations,
+        "actual_resources": actual,
         "submit_time": submit,
         "start_time": start,
         "end_time": end,
         "execution_duration": execution,
         "waiting_duration": waiting,
         "exit_status": _int_or_none(attrs.get("Exit_status")),
-        "execution_host": str(exec_host).split("/", 1)[0] if exec_host else None,
+        "execution_host": (
+            vnode_allocations.get("exec_vnodes", [str(exec_host).split("/", 1)[0]])[0]
+            if exec_host or vnode_allocations.get("exec_vnodes") else None
+        ),
     }
+
+
+def _parse_exec_vnode(value: Any) -> dict[str, Any]:
+    allocations: dict[str, Any] = {}
+    hosts: list[str] = []
+    totals: dict[str, float] = {}
+    pattern = re.compile(
+        r"([A-Za-z0-9_.-]+):((?:[A-Za-z_][A-Za-z0-9_.-]*=[^:()+]+)(?::[A-Za-z_][A-Za-z0-9_.-]*=[^:()+]+)*)"
+    )
+    for host, raw_resources in pattern.findall(str(value)):
+        hosts.append(host)
+        for item in raw_resources.split(":"):
+            key, _, raw = item.partition("=")
+            if key in {"ncpus", "ngpus", "mpiprocs"}:
+                try:
+                    totals[key] = totals.get(key, 0) + float(raw)
+                except ValueError:
+                    continue
+            elif key == "mem":
+                totals["mem_mb"] = totals.get("mem_mb", 0) + parse_memory_mb(raw)
+    if hosts:
+        for key, total in totals.items():
+            allocations[key] = int(total) if total.is_integer() else total
+        allocations["exec_vnodes"] = hosts
+    return allocations
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -173,17 +226,35 @@ def _node_record(host: str, attrs: dict[str, str]) -> dict[str, Any]:
             available_map[key[len("resources_available."):]] = value
         elif key.startswith("resources_assigned."):
             assigned_map[key[len("resources_assigned."):]] = value
-    total = _int_or_none(available_map.get("ncpus")) or _int_or_none(attrs.get("np")) or 0
-    used = _int_or_none(assigned_map.get("ncpus")) or 0
-    mem = parse_memory_mb(available_map.get("mem"))
-    used_mem = parse_memory_mb(assigned_map.get("mem"))
+    total = _int_or_none(available_map.get("ncpus"))
+    if total is None:
+        total = _int_or_none(attrs.get("np"))
+    used = _int_or_none(assigned_map.get("ncpus"))
+    mem = parse_memory_mb(available_map.get("mem")) if "mem" in available_map else None
+    used_mem = parse_memory_mb(assigned_map["mem"]) if "mem" in assigned_map else None
+    state = attrs.get("state", "unknown").split(",", 1)[0]
+    unavailable = any(word in state.lower() for word in ("offline", "down", "unknown", "maintenance"))
+    total_gpus = _int_or_none(available_map.get("ngpus"))
+    used_gpus = _int_or_none(assigned_map.get("ngpus"))
+    if "free" in state.lower():
+        used = 0 if used is None else used
+        used_mem = 0 if used_mem is None else used_mem
+        used_gpus = 0 if used_gpus is None else used_gpus
+    available_cpus = None if unavailable else max(total - used, 0) if total is not None and used is not None else None
+    available_memory = None if unavailable else max(mem - used_mem, 0) if mem is not None and used_mem is not None else None
     return {
         "hostname": host,
-        "state": attrs.get("state", "unknown").split(",", 1)[0],
+        "state": state,
         "total_cpus": total,
-        "available_cpus": max(total - used, 0),
+        "available_cpus": available_cpus,
+        "total_gpus": total_gpus,
+        "available_gpus": (
+            None if unavailable else max(total_gpus - used_gpus, 0)
+        ) if total_gpus is not None and used_gpus is not None else (
+            None
+        ),
         "memory_capacity_mb": mem,
-        "available_memory_mb": max(mem - used_mem, 0),
+        "available_memory_mb": available_memory,
         "assigned_resources": assigned_map,
     }
 
@@ -234,12 +305,17 @@ def parse_reservations(text: str) -> list[dict[str, Any]]:
     if not records:
         records = _parse_qstat_stanzas(text, "Resv ID:")
     for reservation_id, attrs in records:
+        resources = dict(attrs.get("Resource_List", {})) if isinstance(attrs.get("Resource_List"), dict) else {}
+        resources.update({
+            key[len("Resource_List."):]: value
+            for key, value in attrs.items() if key.startswith("Resource_List.")
+        })
         results.append({
             "reservation_id": reservation_id,
             "start_time": parse_datetime(attrs.get("reserve_start") or attrs.get("stime")),
             "end_time": parse_datetime(attrs.get("reserve_end") or attrs.get("etime")),
             "state": attrs.get("reserve_state", attrs.get("state", "unknown")),
-            "resource_allocation": attrs.get("Resource_List", {}),
+            "resource_allocation": resources,
         })
     return results
 

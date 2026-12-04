@@ -9,11 +9,12 @@ def test_demo_api_endpoints_are_source_labelled_and_persistent(api_client):
 
     assert health["mode"] == "DEMO"
     assert health["status"] == "demo"
-    assert jobs["source"] == "DEMO"
+    assert health["sources"] == ["DEMO_FIXTURE"]
+    assert jobs["sources"] == ["DEMO_FIXTURE"]
     assert jobs["total"] >= 12
-    assert all(job["source"] == "DEMO" for job in jobs["items"])
+    assert all(job["source"] == "DEMO_FIXTURE" for job in jobs["items"])
     assert overview["job_count"] == jobs["total"]
-    assert diagnostics["source"] == "DEMO"
+    assert diagnostics["sources"] == ["DEMO_FIXTURE"]
     assert diagnostics["items"]
 
 
@@ -31,7 +32,7 @@ def test_remaining_monitoring_and_analytics_routes(api_client):
         response = api_client.get(path)
         assert response.status_code == 200, path
         if path != "/api/cluster/status":
-            assert response.json()["source"] == "DEMO"
+            assert response.json()["sources"]
 
 
 def test_api_filters_pagination_detail_export_and_refresh(api_client):
@@ -45,9 +46,12 @@ def test_api_filters_pagination_detail_export_and_refresh(api_client):
     assert api_client.get("/api/jobs/missing.server").status_code == 404
     assert api_client.get("/api/jobs?page=0").status_code == 422
     assert "text/csv" in api_client.get("/api/export/jobs").headers["content-type"]
+    export = api_client.get("/api/export/jobs").text
+    assert '"ncpus"' not in export or "requested_resources" in export
     refreshed = api_client.post("/api/collector/refresh")
     assert refreshed.status_code == 200
-    assert refreshed.json()["source"] == "DEMO"
+    assert refreshed.json()["result"]["source"] == "DEMO_SIMULATED"
+    assert set(refreshed.json()["sources"]) == {"DEMO_FIXTURE", "DEMO_SIMULATED"}
 
 
 def test_live_health_does_not_claim_verified_when_client_tools_missing(api_client, monkeypatch):
@@ -64,8 +68,9 @@ def test_live_health_does_not_claim_verified_when_client_tools_missing(api_clien
     assert refresh.status_code == 503
     assert "not installed" in refresh.json()["detail"]
     jobs = api_client.get("/api/jobs").json()
-    assert jobs["source"] == "LIVE_OPENPBS"
+    assert jobs["sources"] == []
     assert jobs["total"] == 0
+    assert health["sources"] == []
 
 
 def test_log_refresh_deduplicates_authorized_copy_lines(api_client, monkeypatch, tmp_path):

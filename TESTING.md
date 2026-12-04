@@ -8,7 +8,7 @@ python -m pip install -r requirements.txt
 pytest -q
 ```
 
-Covered behaviors include fixed command allowlisting, missing executable/timeout/nonzero errors, JSON and text output parsing, job/node/queue/reservation collection, source-isolated database persistence, analytics, rule-based diagnostics, log parsing, API validation/pagination/export, and DEMO refresh.
+Covered behaviors include fixed command allowlisting, missing executable/timeout/nonzero errors, JSON and text output parsing, PBS-shaped synthetic fixtures, job/node resource reconciliation, source-isolated database persistence and migration, analytics, rule-based diagnostics, log parsing, API validation/pagination/export, and DEMO refresh. Fixtures are deterministic synthetic examples and are not captured cluster output.
 
 Frontend production build:
 

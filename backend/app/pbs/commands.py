@@ -38,11 +38,17 @@ class PBSCommandError(RuntimeError):
 
 
 def _redact(text: str) -> str:
-    return re.sub(
+    text = re.sub(
+        r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+",
+        "Bearer [REDACTED]",
+        text,
+    )
+    text = re.sub(
         r"(?i)\b(password|passwd|token|secret|authorization)\s*([:=])\s*([^\s,;]+)",
         r"\1\2[REDACTED]",
         text,
     )
+    return text
 
 
 class PBSCommandRunner:

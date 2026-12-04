@@ -1,5 +1,6 @@
 import json
 from types import SimpleNamespace
+from pathlib import Path
 
 import pytest
 
@@ -35,6 +36,32 @@ def test_json_job_parser_maps_resources_and_durations():
     assert job["requested_resources"]["ncpus"] == 8
     assert job["waiting_duration"] == 900
     assert job["execution_host"] == "node01"
+
+
+def test_synthetic_openpbs_fixtures_preserve_resource_semantics_and_capacity():
+    fixture_dir = Path(__file__).parent / "fixtures" / "openpbs"
+    jobs = parse_jobs_json((fixture_dir / "qstat_f_json.json").read_text())
+    nodes = parse_nodes_text((fixture_dir / "pbsnodes_a.txt").read_text())
+
+    running_jobs = [job for job in jobs if job["state"] == "running"]
+    allocations = {job["execution_host"]: job["allocated_resources"] for job in running_jobs}
+    for node in nodes:
+        allocation = allocations.get(node["hostname"], {})
+        assert allocation.get("ncpus", 0) <= (node["total_cpus"] or 0)
+        assert allocation.get("mem_mb", 0) <= (node["memory_capacity_mb"] or 0)
+        assert allocation.get("ngpus", 0) <= (node["total_gpus"] or 0)
+        if allocation:
+            assert node["assigned_resources"]["ncpus"] == str(allocation["ncpus"])
+
+    running = next(job for job in running_jobs if job["job_name"] == "pytorch-weather-train")
+    assert running["requested_resources"]["mem"] == "128gb"
+    assert running["allocated_resources"]["mem_mb"] == 128 * 1024
+    assert running["actual_resources"]["mem"] == "118gb"
+    assert running["allocated_resources"] != running["actual_resources"]
+    assert next(job for job in jobs if job["job_name"] == "mpi-checkpoint-restart")["state"] == "failed"
+    offline_node = next(node for node in nodes if node["state"] == "down")
+    assert offline_node["available_cpus"] is None
+    assert offline_node["available_memory_mb"] is None
 
 
 def test_text_job_fallback_parses_resource_attributes():
@@ -85,6 +112,69 @@ def test_memory_parser_handles_unit_variants():
     assert parse_memory_mb("invalid") == 0
 
 
+def test_json_parser_handles_epoch_and_array_job_ids():
+    payload = {
+        "Jobs": {
+            "44[].server": {
+                "Job_Name": "array-job",
+                "Job_Owner": "ada@example.org",
+                "queue": "workq",
+                "job_state": "R",
+                "qtime": 1735689600,
+                "stime": 1735690200,
+            },
+        },
+    }
+
+    [job] = parse_jobs_json(json.dumps(payload))
+
+    assert job["job_id"] == "44[].server"
+    assert job["waiting_duration"] == 600
+
+
+def test_exec_vnode_preserves_chunked_cpu_gpu_mpi_and_memory_allocation():
+    payload = {
+        "Jobs": {
+            "43.server": {
+                "Job_Name": "mpi-gpu",
+                "Job_Owner": "ada@example.org",
+                "queue": "gpu",
+                "job_state": "R",
+                "qtime": "2025-03-01T10:00:00Z",
+                "stime": "2025-03-01T10:15:00Z",
+                "Resource_List": {"ncpus": 8, "mpiprocs": 4, "ngpus": 2, "mem": "16gb"},
+                "exec_vnode": "(node01:ncpus=4:mpiprocs=2:ngpus=1:mem=8gb)+(node02:ncpus=4:mpiprocs=2:ngpus=1:mem=8gb)",
+            },
+        },
+    }
+
+    [job] = parse_jobs_json(json.dumps(payload))
+
+    assert job["allocated_resources"]["ncpus"] == 8
+    assert job["allocated_resources"]["mpiprocs"] == 4
+    assert job["allocated_resources"]["ngpus"] == 2
+    assert job["allocated_resources"]["mem_mb"] == 16384
+    assert job["allocated_resources"]["exec_vnodes"] == ["node01", "node02"]
+
+
+@pytest.mark.parametrize(
+    ("pbs_state", "normalized"),
+    [
+        ("Q", "queued"),
+        ("R", "running"),
+        ("H", "held"),
+        ("S", "suspended"),
+        ("B", "array"),
+        ("F", "completed"),
+    ],
+)
+def test_job_parser_normalizes_pbs_job_states(pbs_state, normalized):
+    [job] = parse_jobs_json(json.dumps({
+        "Jobs": {"44.server": {"job_state": pbs_state, "Job_Name": "state-test"}},
+    }))
+    assert job["state"] == normalized
+
+
 def test_command_runner_uses_fixed_args_and_captures_output(monkeypatch):
     seen = {}
     monkeypatch.setattr("app.pbs.commands.shutil.which", lambda _: "/usr/bin/qstat")
@@ -124,6 +214,13 @@ def test_command_runner_reports_missing_client_timeout_and_nonzero(monkeypatch):
     with pytest.raises(PBSCommandError, match="permission denied") as error:
         runner.run("jobs_json")
     assert "hunter2" not in str(error.value)
+    monkeypatch.setattr(
+        "app.pbs.commands.subprocess.run",
+        lambda *_, **__: SimpleNamespace(returncode=1, stdout="", stderr="Authorization: Bearer abc123.token"),
+    )
+    with pytest.raises(PBSCommandError) as error:
+        runner.run("jobs_json")
+    assert "abc123.token" not in str(error.value)
 
 
 def test_command_runner_rejects_unknown_operation():

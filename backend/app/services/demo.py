@@ -1,148 +1,164 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Alert, ClusterSnapshot, Job, LogEntry, Node, Queue, Reservation
-from app.pbs.parsers import parse_memory_mb
+from app.pbs.parsers import (
+    parse_jobs_json,
+    parse_memory_mb,
+    parse_nodes_text,
+    parse_qmgr_queues,
+    parse_queues_table,
+    parse_reservations,
+    parse_server_text,
+)
+from app.services.logs import iter_log_file
+from app.sources import DEMO_FIXTURE, DEMO_SIMULATED, DEMO_SOURCES
+
+FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "openpbs"
 
 
-def _upsert(db: Session, model, key: str, records: list[dict], source: str = "DEMO") -> None:
-    for record in records:
-        identity = record[key]
-        current = db.get(model, (identity, source))
-        if current is None:
-            db.add(model(source=source, **record))
-        else:
-            for name, value in record.items():
-                setattr(current, name, value)
-            current.source = source
+def _read_fixture(name: str) -> str:
+    return (FIXTURE_DIR / name).read_text(encoding="utf-8")
+
+
+def _int_or_none(value) -> int | None:
+    try:
+        return int(str(value).split()[0])
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def _fixture_records() -> tuple[list[dict], list[dict], list[dict], list[dict], dict[str, str]]:
+    jobs = parse_jobs_json(_read_fixture("qstat_f_json.json"))
+    nodes = parse_nodes_text(_read_fixture("pbsnodes_a.txt"))
+    queues = parse_queues_table(_read_fixture("qstat_Q.txt"))
+    queue_details = parse_qmgr_queues(_read_fixture("qmgr_list_queue.txt"))
+    reservations = parse_reservations(_read_fixture("pbs_rstat_f.txt"))
+    server = parse_server_text(_read_fixture("qstat_Bf.txt"))
+
+    counts: dict[str, dict[str, int]] = {}
+    for job in jobs:
+        count = counts.setdefault(job["queue"], {"job_count": 0, "running_jobs": 0, "queued_jobs": 0})
+        count["job_count"] += 1
+        if job["state"] == "running":
+            count["running_jobs"] += 1
+        elif job["state"] == "queued":
+            count["queued_jobs"] += 1
+
+    for queue in queues:
+        details = queue_details.get(queue["queue_name"], {})
+        queue.update(counts.get(queue["queue_name"], {}))
+        queue["enabled"] = str(details.get("enabled", queue["enabled"])).lower() in {"true", "yes"}
+        queue["started"] = str(details.get("started", queue["started"])).lower() in {"true", "yes"}
+        queue["max_running"] = _int_or_none(details.get("max_run"))
+        queue["configured_resources"] = {
+            key: value for key, value in details.items()
+            if key.startswith(("resources_", "default_")) or key in {"queue_type", "Priority", "comment"}
+        }
+    return jobs, nodes, queues, reservations, server
+
+
+def _cluster_utilization(nodes: list[Node]) -> tuple[float, float]:
+    schedulable = [
+        node for node in nodes
+        if not any(flag in node.state.lower() for flag in ("offline", "down", "unknown", "maintenance"))
+    ]
+    cpu_allocated = sum(
+        max((node.total_cpus or 0) - (node.available_cpus or 0), 0)
+        for node in schedulable
+    )
+    cpu_available = sum(node.available_cpus or 0 for node in schedulable)
+    memory_allocated = sum(
+        parse_memory_mb((node.assigned_resources or {}).get("mem"))
+        for node in schedulable
+    )
+    memory_available = sum(node.available_memory_mb or 0 for node in schedulable)
+    cpu_ratio = cpu_allocated / (cpu_allocated + cpu_available) if cpu_allocated + cpu_available else 0
+    memory_ratio = memory_allocated / (memory_allocated + memory_available) if memory_allocated + memory_available else 0
+    return cpu_ratio * 100, memory_ratio * 100
 
 
 def seed_demo(db: Session) -> None:
-    if db.scalar(select(Job.job_id).where(Job.source == "DEMO").limit(1)) is not None:
+    existing = db.scalar(select(Job.job_id).where(Job.source.in_(DEMO_SOURCES)).limit(1))
+    if existing is not None:
         return
-    now = datetime.now(timezone.utc)
-    jobs = []
-    states = ["running", "running", "queued", "queued", "held", "completed", "failed", "running", "queued", "completed", "queued", "failed", "failed", "queued", "queued"]
-    queues = ["workq", "workq", "workq", "short", "workq", "short", "gpu", "gpu", "short", "workq", "gpu", "short", "short", "workq", "workq"]
-    for index, (state, queue) in enumerate(zip(states, queues), start=1):
-        submitted = now - timedelta(hours=5 + index * 3)
-        started = submitted + timedelta(minutes=20 + index * 12) if state in {"running", "completed", "failed"} else None
-        ended = started + timedelta(minutes=35 + index * 17) if state in {"completed", "failed"} and started else None
-        jobs.append({
-            "job_id": f"104{index:03d}.server",
-            "job_name": ["climate-model", "mpi-sweep", "genome-map", "render-batch"][index % 4],
-            "owner": ["alice", "bob", "chen"][index % 3],
-            "queue": queue,
-            "state": state,
-            "requested_resources": {
-                "ncpus": [8, 16, 4, 64][index % 4],
-                "mem": ["8gb", "16gb", "4gb", "128gb"][index % 4],
-                **({"ngpus": 2} if queue == "gpu" else {}),
-            },
-            "allocated_resources": {
-                "ncpus": [8, 16, 4, 32][index % 4] if state == "running" else 0,
-                "mem": ["7gb", "12gb", "3gb", "40gb"][index % 4] if state == "running" else "0kb",
-            },
-            "submit_time": submitted,
-            "start_time": started,
-            "end_time": ended,
-            "execution_duration": (ended - started).total_seconds() if ended and started else None,
-            "waiting_duration": (started - submitted).total_seconds() if started else None,
-            "exit_status": 0 if state == "completed" else (1 if state == "failed" else None),
-            "execution_host": f"node{(index % 6) + 1}" if state == "running" else None,
-        })
-    # Explicit congestion and resource-fit examples make diagnostics reproducible.
-    jobs[2]["submit_time"] = now - timedelta(hours=9)
-    jobs[2]["requested_resources"] = {"ncpus": 256, "mem": "1tb"}
-    jobs[4]["submit_time"] = now - timedelta(hours=11)
-    jobs[4]["requested_resources"] = {"ncpus": 8, "mem": "8gb"}
-    _upsert(db, Job, "job_id", jobs)
 
-    nodes = []
-    for index in range(1, 7):
-        total_cpu = 32 if index < 6 else 64
-        used_cpu = [16, 28, 8, 32, 0, 64][index - 1]
-        mem_mb = 256 * 1024 if index < 6 else 512 * 1024
-        used_mem = [64, 224, 96, 200, 0, 480][index - 1] * 1024
-        nodes.append({
-            "hostname": f"node{index}",
-            "state": "offline" if index == 5 else ("job-busy" if used_cpu else "free"),
-            "total_cpus": total_cpu,
-            "available_cpus": max(total_cpu - used_cpu, 0),
-            "memory_capacity_mb": mem_mb,
-            "available_memory_mb": max(mem_mb - used_mem, 0),
-            "assigned_resources": {"ncpus": used_cpu, "mem_mb": used_mem},
-        })
-    _upsert(db, Node, "hostname", nodes)
-    queue_records = [
-        {"queue_name": "workq", "enabled": True, "started": True, "job_count": 7, "running_jobs": 2, "queued_jobs": 3, "max_running": 8, "configured_resources": {"resources_max.ncpus": 128}},
-        {"queue_name": "short", "enabled": True, "started": True, "job_count": 5, "running_jobs": 0, "queued_jobs": 2, "max_running": 12, "configured_resources": {"resources_max.walltime": "02:00:00"}},
-        {"queue_name": "gpu", "enabled": True, "started": True, "job_count": 3, "running_jobs": 1, "queued_jobs": 1, "max_running": 4, "configured_resources": {"resources_available.ngpus": 8}},
-    ]
-    _upsert(db, Queue, "queue_name", queue_records)
-    reservation_records = [{
-        "reservation_id": "R1001.server",
-        "start_time": now + timedelta(hours=2),
-        "end_time": now + timedelta(hours=5),
-        "state": "confirmed",
-        "resource_allocation": {"ncpus": 32, "nodes": "node1+node2"},
-    }]
-    _upsert(db, Reservation, "reservation_id", reservation_records)
-    for offset in range(7, 0, -1):
-        stamp = now - timedelta(hours=offset * 6)
-        db.add(ClusterSnapshot(
-            source="DEMO", collected_at=stamp, cluster_id="demo-cluster",
-            job_count=8 + offset, node_count=6,
-            cpu_utilization=48 + offset * 3, memory_utilization=42 + offset * 2.5,
-        ))
+    jobs, nodes, queues, reservations, server = _fixture_records()
+    db.add_all([Job(source=DEMO_FIXTURE, **row) for row in jobs])
+    db.add_all([Node(source=DEMO_FIXTURE, **row) for row in nodes])
+    db.add_all([Queue(source=DEMO_FIXTURE, **row) for row in queues])
+    db.add_all([Reservation(source=DEMO_FIXTURE, **row) for row in reservations])
+    db.flush()
+
+    parsed_nodes = [Node(source=DEMO_FIXTURE, **row) for row in nodes]
+    cpu_utilization, memory_utilization = _cluster_utilization(parsed_nodes)
+    collected_at = datetime.now(timezone.utc)
     db.add(ClusterSnapshot(
-        source="DEMO", cluster_id="demo-cluster", job_count=len(jobs), node_count=len(nodes),
-        cpu_utilization=100 * (sum(n["total_cpus"] - n["available_cpus"] for n in nodes) / sum(n["total_cpus"] for n in nodes)),
-        memory_utilization=100 * (sum(n["memory_capacity_mb"] - n["available_memory_mb"] for n in nodes) / sum(n["memory_capacity_mb"] for n in nodes)),
+        source=DEMO_FIXTURE,
+        collected_at=collected_at,
+        cluster_id=server.get("server_name", "synthetic-openpbs-fixture"),
+        job_count=len(jobs),
+        node_count=len(nodes),
+        cpu_utilization=cpu_utilization,
+        memory_utilization=memory_utilization,
     ))
     db.add_all([
-        Alert(source="DEMO", id="demo-alert-1", category="node-health", severity="warning", message="node5 is reported offline in demonstration data."),
-        Alert(source="DEMO", id="demo-alert-2", category="queue-congestion", severity="warning", message="workq has queued work and a configured running limit in demonstration data."),
+        Alert(
+            source=DEMO_FIXTURE,
+            id="fixture-alert-node-offline",
+            category="node-health",
+            severity="warning",
+            message="Synthetic fixture reports compute05 in PBS state down.",
+        ),
+        Alert(
+            source=DEMO_FIXTURE,
+            id="fixture-alert-queue-congestion",
+            category="queue-congestion",
+            severity="warning",
+            message="Synthetic fixture reports three queued workq jobs.",
+        ),
     ])
-    db.add_all([
-        LogEntry(source="DEMO", file_name="demo-server.log", timestamp=now - timedelta(minutes=45), severity="info", event="Job 104001.server started on node1/0", job_id="104001.server"),
-        LogEntry(source="DEMO", file_name="demo-scheduler.log", timestamp=now - timedelta(minutes=22), severity="warning", event="Insufficient available resources for queued job 104003.server", job_id="104003.server"),
-        LogEntry(source="DEMO", file_name="demo-mom.log", timestamp=now - timedelta(minutes=8), severity="error", event="Job 104007.server exited with status 1", job_id="104007.server"),
-    ])
+    for name in ("server.log", "scheduler.log", "mom.log", "accounting.log"):
+        db.add_all(LogEntry(**entry) for entry in iter_log_file(str(FIXTURE_DIR / name), DEMO_FIXTURE))
     db.commit()
 
 
 def advance_demo(db: Session) -> dict:
-    nodes = list(db.scalars(select(Node).where(Node.source == "DEMO")))
+    nodes = list(db.scalars(select(Node).where(Node.source.in_(DEMO_SOURCES))))
     queued_jobs = db.scalars(
-        select(Job).where(Job.source == "DEMO", Job.state == "queued").order_by(Job.submit_time)
+        select(Job).where(Job.source.in_(DEMO_SOURCES), Job.state == "queued").order_by(Job.submit_time)
     ).all()
     queued = None
     chosen_node = None
     for job in queued_jobs:
         resources = job.requested_resources or {}
-        try:
-            requested_cpus = int(resources.get("ncpus", 0))
-        except (TypeError, ValueError):
-            requested_cpus = 0
-        requested_memory = parse_memory_mb(resources.get("mem"))
-        chosen_node = next(
-            (
-                node for node in nodes
-                if not any(flag in node.state.lower() for flag in ("offline", "down", "unknown"))
-                and requested_cpus <= node.available_cpus
-                and requested_memory <= node.available_memory_mb
-                and (not resources.get("ngpus") or int(resources["ngpus"]) <= int(node.assigned_resources.get("ngpus_available", 0)))
-            ),
-            None,
-        )
-        if chosen_node:
-            queued = job
+        requested_cpus = _int_or_none(resources.get("ncpus"))
+        requested_memory = parse_memory_mb(resources.get("mem")) if "mem" in resources else None
+        requested_gpus = _int_or_none(resources.get("ngpus"))
+        for node in nodes:
+            if any(flag in node.state.lower() for flag in ("offline", "down", "unknown", "maintenance")):
+                continue
+            if requested_cpus is None or node.available_cpus is None or requested_cpus > node.available_cpus:
+                continue
+            if requested_memory is not None and (
+                node.available_memory_mb is None or requested_memory > node.available_memory_mb
+            ):
+                continue
+            if requested_gpus is not None and (
+                node.available_gpus is None or requested_gpus > node.available_gpus
+            ):
+                continue
+            queued, chosen_node = job, node
             break
-    if queued:
+        if queued:
+            break
+
+    if queued and chosen_node:
         now = datetime.now(timezone.utc)
+        queued.source = DEMO_SIMULATED
         queued.state = "running"
         queued.start_time = now
         queued.execution_host = chosen_node.hostname
@@ -150,33 +166,66 @@ def advance_demo(db: Session) -> dict:
         if submitted and submitted.tzinfo is None:
             submitted = submitted.replace(tzinfo=timezone.utc)
         queued.waiting_duration = max((now - submitted).total_seconds(), 0) if submitted else None
-        queued.allocated_resources = dict(queued.requested_resources or {})
         requested = queued.requested_resources or {}
-        requested_cpus = int(requested.get("ncpus", 0))
-        requested_memory = parse_memory_mb(requested.get("mem"))
-        chosen_node.available_cpus = max(chosen_node.available_cpus - requested_cpus, 0)
-        chosen_node.available_memory_mb = max(chosen_node.available_memory_mb - requested_memory, 0)
+        cpus = _int_or_none(requested.get("ncpus"))
+        memory = parse_memory_mb(requested.get("mem")) if "mem" in requested else None
+        gpus = _int_or_none(requested.get("ngpus"))
+        queued.allocated_resources = {
+            **({"ncpus": cpus} if cpus is not None else {}),
+            **({"mem_mb": memory} if memory is not None else {}),
+            **({"ngpus": gpus} if gpus is not None else {}),
+            "exec_vnodes": [chosen_node.hostname],
+        }
+        queued.actual_resources = {}
+
+        chosen_node.source = DEMO_SIMULATED
+        chosen_node.available_cpus = max(chosen_node.available_cpus - cpus, 0) if cpus is not None else chosen_node.available_cpus
+        if memory is not None and chosen_node.available_memory_mb is not None:
+            chosen_node.available_memory_mb = max(chosen_node.available_memory_mb - memory, 0)
+        if gpus is not None and chosen_node.available_gpus is not None:
+            chosen_node.available_gpus = max(chosen_node.available_gpus - gpus, 0)
         assigned = dict(chosen_node.assigned_resources or {})
-        assigned["ncpus"] = int(assigned.get("ncpus", 0)) + requested_cpus
-        assigned["mem_mb"] = float(assigned.get("mem_mb", 0)) + requested_memory
+        if cpus is not None:
+            assigned["ncpus"] = str((_int_or_none(assigned.get("ncpus")) or 0) + cpus)
+        if memory is not None:
+            current_mem = parse_memory_mb(assigned.get("mem")) if "mem" in assigned else 0
+            assigned["mem"] = f"{current_mem + memory:g}mb"
+        if gpus is not None:
+            assigned["ngpus"] = str((_int_or_none(assigned.get("ngpus")) or 0) + gpus)
         chosen_node.assigned_resources = assigned
         chosen_node.state = "job-busy"
-    for queue in db.scalars(select(Queue).where(Queue.source == "DEMO")):
-        queue_jobs = db.scalars(select(Job).where(Job.source == "DEMO", Job.queue == queue.queue_name)).all()
+        db.add(LogEntry(
+            source=DEMO_SIMULATED,
+            file_name="queuelens-simulator.log",
+            timestamp=now,
+            severity="info",
+            event=f"Job {queued.job_id} started on {chosen_node.hostname} in deterministic demo simulation.",
+            job_id=queued.job_id,
+        ))
+
+    all_jobs = list(db.scalars(select(Job).where(Job.source.in_(DEMO_SOURCES))))
+    for queue in db.scalars(select(Queue).where(Queue.source.in_(DEMO_SOURCES))):
+        if queue.queue_name not in {job.queue for job in all_jobs}:
+            continue
+        queue.source = DEMO_SIMULATED
+        queue_jobs = [job for job in all_jobs if job.queue == queue.queue_name]
         queue.job_count = len(queue_jobs)
         queue.running_jobs = sum(job.state == "running" for job in queue_jobs)
         queue.queued_jobs = sum(job.state == "queued" for job in queue_jobs)
+
+    cpu_utilization, memory_utilization = _cluster_utilization(nodes)
     db.add(ClusterSnapshot(
-        source="DEMO", cluster_id="demo-cluster",
-        job_count=db.query(Job).filter_by(source="DEMO").count(),
-        node_count=db.query(Node).filter_by(source="DEMO").count(),
-        cpu_utilization=100 * (
-            sum(node.total_cpus - node.available_cpus for node in nodes) / sum(node.total_cpus for node in nodes)
-        ) if sum(node.total_cpus for node in nodes) else 0,
-        memory_utilization=100 * (
-            sum(node.memory_capacity_mb - node.available_memory_mb for node in nodes) /
-            sum(node.memory_capacity_mb for node in nodes)
-        ) if sum(node.memory_capacity_mb for node in nodes) else 0,
+        source=DEMO_SIMULATED,
+        cluster_id="synthetic-openpbs-fixture",
+        job_count=len(all_jobs),
+        node_count=len(nodes),
+        cpu_utilization=cpu_utilization,
+        memory_utilization=memory_utilization,
     ))
     db.commit()
-    return {"source": "DEMO", "jobs": db.query(Job).filter_by(source="DEMO").count(), "nodes": db.query(Node).filter_by(source="DEMO").count(), "lifecycle_advanced": bool(queued)}
+    return {
+        "source": DEMO_SIMULATED,
+        "jobs": len(all_jobs),
+        "nodes": len(nodes),
+        "lifecycle_advanced": bool(queued),
+    }

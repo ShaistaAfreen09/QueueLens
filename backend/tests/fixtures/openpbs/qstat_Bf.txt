@@ -1,0 +1,5 @@
+Server: pbs-demo.invalid
+    server_name = pbs-demo.invalid
+    pbs_version = synthetic-openpbs-fixture
+    server_state = Active
+    scheduling = True

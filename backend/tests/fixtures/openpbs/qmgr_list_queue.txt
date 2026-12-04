@@ -1,0 +1,27 @@
+#
+# Queue definitions (synthetic fixture output)
+#
+create queue workq
+set queue workq queue_type = Execution
+set queue workq enabled = True
+set queue workq started = True
+set queue workq Priority = 100
+set queue workq max_run = 16
+set queue workq resources_max.ncpus = 256
+set queue workq comment = General CPU and MPI workloads
+create queue short
+set queue short queue_type = Execution
+set queue short enabled = True
+set queue short started = True
+set queue short Priority = 150
+set queue short max_run = 12
+set queue short resources_max.walltime = 02:00:00
+set queue short comment = Short preprocessing and postprocessing
+create queue gpu
+set queue gpu queue_type = Execution
+set queue gpu enabled = True
+set queue gpu started = True
+set queue gpu Priority = 200
+set queue gpu max_run = 4
+set queue gpu resources_min.ngpus = 1
+set queue gpu comment = GPU workloads on gpu01

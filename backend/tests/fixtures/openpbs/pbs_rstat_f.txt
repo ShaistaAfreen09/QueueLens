@@ -1,0 +1,8 @@
+Resv ID: R3101.pbs-demo
+    Reserve_Name = vision-project-window
+    reserve_state = RESV_CONFIRMED
+    reserve_start = 2026-12-02T13:00:00Z
+    reserve_end = 2026-12-02T16:00:00Z
+    Resource_List.ncpus = 16
+    Resource_List.mem = 64gb
+    Authorized_Users = maya

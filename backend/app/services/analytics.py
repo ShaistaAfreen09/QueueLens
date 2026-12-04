@@ -5,27 +5,47 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ClusterSnapshot, Job, Node, Queue
+from app.pbs.parsers import parse_memory_mb
 
 
-def overview(db: Session, source: str) -> dict:
-    jobs = list(db.scalars(select(Job).where(Job.source == source)))
-    nodes = list(db.scalars(select(Node).where(Node.source == source)))
-    queues = list(db.scalars(select(Queue).where(Queue.source == source)))
+def _sources(source: str | list[str]) -> list[str]:
+    return [source] if isinstance(source, str) else source
+
+
+def _allocated_resources(nodes: list[Node]) -> tuple[int, int, int, float, float, float]:
+    active = [node for node in nodes if not _is_unavailable(node.state)]
+    cpu_total = sum(node.total_cpus or 0 for node in nodes)
+    cpu_available = sum(node.available_cpus or 0 for node in active if node.available_cpus is not None)
+    cpu_allocated = sum(
+        _number(node.assigned_resources.get("ncpus"))
+        for node in active if "ncpus" in (node.assigned_resources or {})
+    )
+    memory_total = sum(node.memory_capacity_mb or 0 for node in nodes)
+    memory_available = sum(node.available_memory_mb or 0 for node in active if node.available_memory_mb is not None)
+    memory_allocated = sum(
+        parse_memory_mb(node.assigned_resources.get("mem"))
+        for node in active if "mem" in (node.assigned_resources or {})
+    )
+    return cpu_total, cpu_available, cpu_allocated, memory_total, memory_available, memory_allocated
+
+
+def overview(db: Session, source: str | list[str]) -> dict:
+    sources = _sources(source)
+    jobs = list(db.scalars(select(Job).where(Job.source.in_(sources))))
+    nodes = list(db.scalars(select(Node).where(Node.source.in_(sources))))
+    queues = list(db.scalars(select(Queue).where(Queue.source.in_(sources))))
     terminal = [job for job in jobs if job.state in {"completed", "failed"}]
     successful = [job for job in jobs if job.state == "completed"]
     durations = [job.execution_duration for job in terminal if job.execution_duration is not None]
     waits = [job.waiting_duration for job in jobs if job.waiting_duration is not None]
     failed = sum(job.state == "failed" for job in terminal)
-    cpu_total = sum(node.total_cpus for node in nodes)
-    cpu_available = sum(node.available_cpus for node in nodes)
-    mem_total = sum(node.memory_capacity_mb for node in nodes)
-    mem_available = sum(node.available_memory_mb for node in nodes)
+    cpu_total, cpu_available, cpu_allocated, mem_total, mem_available, mem_allocated = _allocated_resources(nodes)
     latest = db.scalar(
-        select(ClusterSnapshot).where(ClusterSnapshot.source == source)
+        select(ClusterSnapshot).where(ClusterSnapshot.source.in_(sources))
         .order_by(ClusterSnapshot.collected_at.desc()).limit(1)
     )
     return {
-        "source": source,
+        "sources": sources if (jobs or nodes or queues or latest) else [],
         "job_count": len(jobs),
         "running_jobs": sum(job.state == "running" for job in jobs),
         "queued_jobs": sum(job.state == "queued" for job in jobs),
@@ -40,12 +60,12 @@ def overview(db: Session, source: str) -> dict:
         "healthy_nodes": sum(not _is_unavailable(node.state) for node in nodes),
         "cpu_total": cpu_total,
         "cpu_available": cpu_available,
-        "cpu_allocated": max(cpu_total - cpu_available, 0),
-        "cpu_utilization": (cpu_total - cpu_available) / cpu_total if cpu_total else 0,
+        "cpu_allocated": cpu_allocated,
+        "cpu_utilization": cpu_allocated / (cpu_allocated + cpu_available) if cpu_allocated + cpu_available else 0,
         "memory_total_mb": mem_total,
         "memory_available_mb": mem_available,
-        "memory_allocated_mb": max(mem_total - mem_available, 0),
-        "memory_utilization": (mem_total - mem_available) / mem_total if mem_total else 0,
+        "memory_allocated_mb": mem_allocated,
+        "memory_utilization": mem_allocated / (mem_allocated + mem_available) if mem_allocated + mem_available else 0,
         "queue_count": len(queues),
         "throughput_per_day": sum(
             job.end_time is not None and (datetime.now(job.end_time.tzinfo) - job.end_time).total_seconds() <= 86400
@@ -55,8 +75,9 @@ def overview(db: Session, source: str) -> dict:
     }
 
 
-def wait_times(db: Session, source: str) -> dict:
-    jobs = list(db.scalars(select(Job).where(Job.source == source)))
+def wait_times(db: Session, source: str | list[str]) -> dict:
+    sources = _sources(source)
+    jobs = list(db.scalars(select(Job).where(Job.source.in_(sources))))
     grouped: dict[str, list[float]] = defaultdict(list)
     for job in jobs:
         if job.waiting_duration is not None:
@@ -78,7 +99,7 @@ def wait_times(db: Session, source: str) -> dict:
         for job in jobs if job.state == "queued"
     ]
     return {
-        "source": source,
+        "sources": sources if jobs else [],
         "overall_average_seconds": estimate,
         "method": "Arithmetic mean of observed waiting durations (start_time - submit_time); no prediction model.",
         "queue_averages": queue_averages,
@@ -87,23 +108,25 @@ def wait_times(db: Session, source: str) -> dict:
     }
 
 
-def resource_analytics(db: Session, source: str) -> dict:
-    nodes = list(db.scalars(select(Node).where(Node.source == source)))
+def resource_analytics(db: Session, source: str | list[str]) -> dict:
+    sources = _sources(source)
+    nodes = list(db.scalars(select(Node).where(Node.source.in_(sources))))
     snapshots = list(db.scalars(
-        select(ClusterSnapshot).where(ClusterSnapshot.source == source)
+        select(ClusterSnapshot).where(ClusterSnapshot.source.in_(sources))
         .order_by(ClusterSnapshot.collected_at.desc()).limit(24)
     ))
+    cpu_total, cpu_available, cpu_allocated, memory_total, memory_available, memory_allocated = _allocated_resources(nodes)
     return {
-        "source": source,
+        "sources": sources if (nodes or snapshots) else [],
         "cpu": {
-            "total": sum(node.total_cpus for node in nodes),
-            "available": sum(node.available_cpus for node in nodes),
-            "allocated": sum(max(node.total_cpus - node.available_cpus, 0) for node in nodes),
+            "total": cpu_total,
+            "available": cpu_available,
+            "allocated": cpu_allocated,
         },
         "memory_mb": {
-            "total": sum(node.memory_capacity_mb for node in nodes),
-            "available": sum(node.available_memory_mb for node in nodes),
-            "allocated": sum(max(node.memory_capacity_mb - node.available_memory_mb, 0) for node in nodes),
+            "total": memory_total,
+            "available": memory_available,
+            "allocated": memory_allocated,
         },
         "node_health": _health_distribution(nodes),
         "trends": [
@@ -113,6 +136,7 @@ def resource_analytics(db: Session, source: str) -> dict:
                 "node_count": snapshot.node_count,
                 "cpu_utilization": snapshot.cpu_utilization,
                 "memory_utilization": snapshot.memory_utilization,
+                "source": snapshot.source,
             }
             for snapshot in reversed(snapshots)
         ],
@@ -129,3 +153,10 @@ def _health_distribution(nodes: list[Node]) -> dict[str, int]:
     for node in nodes:
         result["unavailable" if _is_unavailable(node.state) else "available"] += 1
     return dict(result)
+
+
+def _number(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0

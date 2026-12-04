@@ -1,0 +1,2 @@
+12/02/2026 07:39:00;error;job=740013.pbs-demo;job exceeded application memory limit before exit status 137
+12/02/2026 08:05:00;info;node=compute05;MoM reports node down
